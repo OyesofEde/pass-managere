@@ -9,7 +9,7 @@
     <application
         android:label="Password Manager"
         android:allowBackup="true"
-        android:theme="@android:style/Theme.Material.Light">
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
         <activity
             android:name=".MainActivity"

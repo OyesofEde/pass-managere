@@ -6,14 +6,18 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
+import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -46,10 +50,23 @@ public class MainActivity extends Activity {
     private static final int IV_LEN = 12;
     private static final int PBKDF2_ITERATIONS = 120000;
 
+    private static final int COLOR_BG = 0xFFF4F5F7;
+    private static final int COLOR_CARD = 0xFFFFFFFF;
+    private static final int COLOR_FIELD = 0xFFF1F3F5;
+    private static final int COLOR_TEXT = 0xFF14181F;
+    private static final int COLOR_MUTED = 0xFF6B7280;
+    private static final int COLOR_ACCENT = 0xFF0E7490;
+    private static final int COLOR_ERROR = 0xFFD64545;
+
     private static class Entry {
         String site;
         String username;
         String password;
+    }
+
+    private static class RowHolder {
+        TextView site;
+        TextView user;
     }
 
     private File vaultFile;
@@ -57,314 +74,406 @@ public class MainActivity extends Activity {
     private byte[] key;
 
     private final List<Entry> entries = new ArrayList<Entry>();
-    private final List<String> labels = new ArrayList<String>();
 
-    private ArrayAdapter<String> adapter;
+    private EntryAdapter adapter;
     private ListView listView;
-    private EditText siteInput;
-    private EditText userInput;
-    private EditText passInput;
-    private TextView status;
-    private int selected = -1;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        getWindow().setStatusBarColor(COLOR_BG);
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+
         vaultFile = new File(getFilesDir(), "vault.dat");
-        buildUi();
 
         if (vaultFile.exists())
-            showUnlockDialog(null);
+            showUnlockScreen(false);
         else
-            showCreateDialog();
+            showUnlockScreen(true);
     }
+
+    /* ---------- small helpers ---------- */
 
     private int dp(int value) {
         return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
     }
 
-    private void buildUi() {
+    private Typeface medium() {
+        return Typeface.create("sans-serif-medium", Typeface.NORMAL);
+    }
+
+    private TextView label(String text, float sp, int color, boolean bold) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(sp);
+        view.setTextColor(color);
+        if (bold)
+            view.setTypeface(medium());
+        return view;
+    }
+
+    private GradientDrawable roundBackground(int fill, int radiusDp) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setShape(GradientDrawable.RECTANGLE);
+        drawable.setColor(fill);
+        drawable.setCornerRadius(dp(radiusDp));
+        return drawable;
+    }
+
+    private EditText field(String hint, boolean password) {
+        EditText edit = new EditText(this);
+        edit.setHint(hint);
+        edit.setSingleLine(true);
+        edit.setTextSize(15);
+        edit.setPadding(dp(14), dp(12), dp(14), dp(12));
+        edit.setBackground(roundBackground(COLOR_FIELD, 12));
+        edit.setInputType(password
+                ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                : InputType.TYPE_CLASS_TEXT);
+        return edit;
+    }
+
+    private Button actionButton(String text) {
+        Button button = new Button(this);
+        button.setText(text);
+        button.setAllCaps(false);
+        button.setTextSize(16);
+        button.setTypeface(medium());
+        button.setTextColor(0xFFFFFFFF);
+        button.setBackground(roundBackground(COLOR_ACCENT, 12));
+        button.setMinHeight(dp(50));
+        button.setMinimumHeight(dp(50));
+        return button;
+    }
+
+    private LinearLayout.LayoutParams paramsTop(int topDp) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(topDp);
+        return params;
+    }
+
+    /* ---------- unlock / create screen ---------- */
+
+    private void showUnlockScreen(final boolean create) {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(12), dp(16), dp(16));
+        root.setGravity(Gravity.CENTER);
+        root.setBackgroundColor(COLOR_BG);
+        root.setPadding(dp(24), dp(24), dp(24), dp(24));
 
-        status = new TextView(this);
-        status.setText("Vault is locked.");
-        status.setTextSize(14);
-        root.addView(status, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(roundBackground(COLOR_CARD, 20));
+        card.setPadding(dp(24), dp(28), dp(24), dp(24));
+        card.setElevation(dp(6));
+
+        TextView icon = label("🔐", 34, COLOR_TEXT, false);
+        icon.setGravity(Gravity.CENTER);
+        card.addView(icon);
+
+        TextView title = label("Pass Manager", 24, COLOR_TEXT, true);
+        title.setGravity(Gravity.CENTER);
+        card.addView(title, paramsTop(6));
+
+        TextView subtitle = label(create
+                ? "Create a master password"
+                : "Enter your master password", 14, COLOR_MUTED, false);
+        subtitle.setGravity(Gravity.CENTER);
+        card.addView(subtitle, paramsTop(4));
+
+        final EditText password = field("Master password", true);
+        card.addView(password, paramsTop(24));
+
+        final EditText confirm = create ? field("Confirm password", true) : null;
+        if (confirm != null)
+            card.addView(confirm, paramsTop(12));
+
+        final TextView error = label("", 13, COLOR_ERROR, false);
+        error.setVisibility(View.GONE);
+        card.addView(error, paramsTop(10));
+
+        Button action = actionButton(create ? "Create vault" : "Unlock");
+        card.addView(action, paramsTop(14));
+
+        action.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String pass = password.getText().toString();
+
+                if (pass.isEmpty()) {
+                    error.setText("Enter a password first");
+                    error.setVisibility(View.VISIBLE);
+                    return;
+                }
+
+                if (create && !pass.equals(confirm.getText().toString())) {
+                    error.setText("Passwords do not match");
+                    error.setVisibility(View.VISIBLE);
+                    return;
+                }
+
+                if (create) {
+                    try {
+                        salt = new byte[SALT_LEN];
+                        new SecureRandom().nextBytes(salt);
+                        key = deriveKey(pass, salt);
+
+                        entries.clear();
+
+                        if (!saveVault()) {
+                            error.setText("Could not save the vault");
+                            error.setVisibility(View.VISIBLE);
+                            return;
+                        }
+
+                        showVaultScreen();
+                    } catch (GeneralSecurityException ex) {
+                        Toast.makeText(MainActivity.this,
+                                "Crypto error: " + ex.getMessage(),
+                                Toast.LENGTH_LONG).show();
+                    }
+                } else {
+                    try {
+                        loadVault(pass);
+                        showVaultScreen();
+                    } catch (GeneralSecurityException ex) {
+                        error.setText("Wrong master password, try again");
+                        error.setVisibility(View.VISIBLE);
+                    } catch (IOException ex) {
+                        error.setText("Could not read the vault file");
+                        error.setVisibility(View.VISIBLE);
+                    }
+                }
+            }
+        });
+
+        root.addView(card);
+        setContentView(root);
+    }
+
+    /* ---------- vault screen ---------- */
+
+    private void showVaultScreen() {
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(COLOR_BG);
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(20), dp(20), dp(20), dp(10));
+
+        content.addView(label("Passwords", 24, COLOR_TEXT, true));
 
         listView = new ListView(this);
-        LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        listParams.topMargin = dp(8);
-        root.addView(listView, listParams);
+        listView.setDivider(null);
+        listView.setDividerHeight(dp(8));
+        listView.setClipToPadding(false);
+        listView.setPadding(0, dp(12), 0, dp(84));
 
-        adapter = new ArrayAdapter<String>(this,
-                android.R.layout.simple_list_item_1, labels);
+        adapter = new EntryAdapter();
         listView.setAdapter(adapter);
+
+        TextView empty = label("No entries yet.\nTap + to add one.", 15, COLOR_MUTED, false);
+        empty.setGravity(Gravity.CENTER);
+
+        FrameLayout listHolder = new FrameLayout(this);
+        listHolder.addView(listView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        listHolder.addView(empty, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        listView.setEmptyView(empty);
+
+        content.addView(listHolder, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
         listView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                selected = position;
-                Entry e = entries.get(position);
+                Entry entry = entries.get(position);
                 ClipboardManager clipboard =
                         (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                clipboard.setPrimaryClip(ClipData.newPlainText("password", e.password));
+                clipboard.setPrimaryClip(ClipData.newPlainText("password", entry.password));
                 Toast.makeText(MainActivity.this,
-                        "Password copied for " + e.site, Toast.LENGTH_SHORT).show();
+                        "Password copied for " + entry.site, Toast.LENGTH_SHORT).show();
             }
         });
 
-        siteInput = makeEdit("Site");
-        userInput = makeEdit("Username");
-        passInput = makeEdit("Password");
-        passInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        listView.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            @Override
+            public boolean onItemLongClick(AdapterView<?> parent, View view,
+                                           final int position, long id) {
+                confirmDelete(position);
+                return true;
+            }
+        });
 
-        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(
+        root.addView(content, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        inputParams.topMargin = dp(6);
-        root.addView(siteInput, inputParams);
-        root.addView(userInput, inputParams);
-        root.addView(passInput, inputParams);
+                ViewGroup.LayoutParams.MATCH_PARENT));
 
-        LinearLayout buttons = new LinearLayout(this);
-        buttons.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowParams.topMargin = dp(8);
+        Button fab = new Button(this);
+        fab.setText("+");
+        fab.setAllCaps(false);
+        fab.setTextSize(26);
+        fab.setTextColor(0xFFFFFFFF);
+        fab.setPadding(0, 0, 0, dp(2));
+        fab.setMinHeight(0);
+        fab.setMinimumHeight(0);
+        fab.setMinWidth(0);
+        fab.setMinimumWidth(0);
 
-        Button add = makeButton("Add");
-        Button delete = makeButton("Delete selected");
-        Button save = makeButton("Save");
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(COLOR_ACCENT);
+        fab.setBackground(circle);
+        fab.setElevation(dp(8));
 
-        add.setOnClickListener(new View.OnClickListener() {
+        FrameLayout.LayoutParams fabParams = new FrameLayout.LayoutParams(
+                dp(58), dp(58), Gravity.BOTTOM | Gravity.END);
+        fabParams.setMargins(0, 0, dp(22), dp(22));
+        root.addView(fab, fabParams);
+
+        fab.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                addEntry();
+                showAddDialog();
             }
         });
-        delete.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                deleteEntry();
-            }
-        });
-        save.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (saveVault())
-                    status.setText("Saved " + entries.size() + " entries.");
-                else
-                    status.setText("Could not save the vault.");
-            }
-        });
-
-        LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        buttonParams.rightMargin = dp(6);
-        buttons.addView(add, buttonParams);
-        buttons.addView(delete, buttonParams);
-        buttons.addView(save, buttonParams);
-        root.addView(buttons, rowParams);
 
         setContentView(root);
     }
 
-    private EditText makeEdit(String hint) {
-        EditText edit = new EditText(this);
-        edit.setHint(hint);
-        edit.setSingleLine(true);
-        return edit;
-    }
-
-    private Button makeButton(String text) {
-        Button button = new Button(this);
-        button.setText(text);
-        return button;
-    }
-
-    private EditText makePasswordEdit(String hint) {
-        EditText edit = new EditText(this);
-        edit.setHint(hint);
-        edit.setSingleLine(true);
-        edit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        return edit;
-    }
-
-    /* ---------- dialogs ---------- */
-
-    private AlertDialog showCreateDialog() {
-        status.setText("First run: create a master password.");
-
-        final EditText first = makePasswordEdit("Master password");
-        final EditText second = makePasswordEdit("Confirm password");
-
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(8), dp(20), 0);
-        box.addView(first);
-        box.addView(second);
-
-        final AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Create vault")
-                .setView(box)
-                .setCancelable(false)
-                .setPositiveButton("Create", null)
-                .create();
-
-        dialog.setOnShowListener(new DialogInterface.OnShowListener() {
-            @Override
-            public void onShow(DialogInterface d) {
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                        .setOnClickListener(new View.OnClickListener() {
-                            @Override
-                            public void onClick(View v) {
-                                String a = first.getText().toString();
-                                String b = second.getText().toString();
-
-                                if (a.isEmpty()) {
-                                    first.setError("Required");
-                                    return;
-                                }
-                                if (!a.equals(b)) {
-                                    second.setError("Passwords do not match");
-                                    return;
-                                }
-
-                                try {
-                                    salt = new byte[SALT_LEN];
-                                    new SecureRandom().nextBytes(salt);
-                                    key = deriveKey(a, salt);
-
-                                    entries.clear();
-                                    refreshList();
-
-                                    if (!saveVault()) {
-                                        status.setText("Could not save the vault.");
-                                        return;
-                                    }
-
-                                    status.setText("Vault created. Add your first entry.");
-                                    dialog.dismiss();
-                                } catch (GeneralSecurityException ex) {
-                                    Toast.makeText(MainActivity.this,
-                                            "Crypto error: " + ex.getMessage(),
-                                            Toast.LENGTH_LONG).show();
-                                }
-                            }
-                        });
-            }
-        });
-
-        dialog.show();
-        return dialog;
-    }
-
-    private AlertDialog showUnlockDialog(String message) {
-        final EditText password = makePasswordEdit("Master password");
-
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(8), dp(20), 0);
-        box.addView(password);
-
-        final AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Unlock vault")
-                .setMessage(message)
-                .setView(box)
-                .setCancelable(false)
-                .setPositiveButton("Unlock", null)
-                .create();
-
-        dialog.setOnShowListener(new DialogInterface.OnShowListener() {
-            @Override
-            public void onShow(DialogInterface d) {
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                        .setOnClickListener(new View.OnClickListener() {
-                            @Override
-                            public void onClick(View v) {
-                                String passwordText = password.getText().toString();
-
-                                if (passwordText.isEmpty()) {
-                                    password.setError("Required");
-                                    return;
-                                }
-
-                                try {
-                                    loadVault(passwordText);
-                                    refreshList();
-                                    status.setText(entries.isEmpty()
-                                            ? "Unlocked. No entries yet."
-                                            : "Unlocked.");
-                                    dialog.dismiss();
-                                } catch (GeneralSecurityException ex) {
-                                    dialog.setMessage("Wrong master password, try again.");
-                                    password.selectAll();
-                                } catch (IOException ex) {
-                                    dialog.setMessage("Could not read vault: " + ex.getMessage());
-                                }
-                            }
-                        });
-            }
-        });
-
-        dialog.show();
-        return dialog;
-    }
-
-    /* ---------- entries ---------- */
-
-    private void addEntry() {
-        String site = siteInput.getText().toString().trim();
-        String username = userInput.getText().toString().trim();
-        String password = passInput.getText().toString();
-
-        if (site.isEmpty()) {
-            siteInput.setError("Site is required");
-            return;
-        }
-
-        Entry e = new Entry();
-        e.site = site;
-        e.username = username;
-        e.password = password;
-        entries.add(e);
-
-        refreshList();
-        selected = entries.size() - 1;
-
-        siteInput.setText("");
-        userInput.setText("");
-        passInput.setText("");
-        siteInput.requestFocus();
-
-        status.setText("Entry added. Tap Save, or just leave the app.");
-    }
-
-    private void deleteEntry() {
-        if (selected < 0 || selected >= entries.size()) {
-            Toast.makeText(this, "Tap an entry in the list first.", Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        entries.remove(selected);
-        selected = -1;
-        refreshList();
-        status.setText("Entry deleted. Tap Save, or just leave the app.");
-    }
-
     private void refreshList() {
-        labels.clear();
-        for (Entry e : entries)
-            labels.add(e.site + "  —  " + e.username);
-        adapter.notifyDataSetChanged();
+        if (adapter != null)
+            adapter.notifyDataSetChanged();
+    }
 
-        if (!entries.isEmpty())
-            listView.setSelection(entries.size() - 1);
+    private void confirmDelete(final int position) {
+        final Entry entry = entries.get(position);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Delete entry?")
+                .setMessage(entry.site)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Delete", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        entries.remove(position);
+                        saveVault();
+                        refreshList();
+                        Toast.makeText(MainActivity.this,
+                                "Deleted " + entry.site, Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .show();
+    }
+
+    private void showAddDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+
+        final EditText site = field("Site", false);
+        final EditText user = field("Username", false);
+        final EditText pass = field("Password", true);
+
+        box.addView(site);
+        box.addView(user, paramsTop(10));
+        box.addView(pass, paramsTop(10));
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("New entry")
+                .setView(box)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", null)
+                .create();
+
+        dialog.setOnShowListener(new DialogInterface.OnShowListener() {
+            @Override
+            public void onShow(DialogInterface d) {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                        .setOnClickListener(new View.OnClickListener() {
+                            @Override
+                            public void onClick(View v) {
+                                String siteText = site.getText().toString().trim();
+
+                                if (siteText.isEmpty()) {
+                                    site.setError("Required");
+                                    return;
+                                }
+
+                                Entry entry = new Entry();
+                                entry.site = siteText;
+                                entry.username = user.getText().toString().trim();
+                                entry.password = pass.getText().toString();
+
+                                entries.add(entry);
+                                saveVault();
+                                refreshList();
+                                listView.setSelection(entries.size() - 1);
+
+                                dialog.dismiss();
+                            }
+                        });
+            }
+        });
+
+        dialog.show();
+        site.requestFocus();
+    }
+
+    /* ---------- list adapter ---------- */
+
+    private class EntryAdapter extends BaseAdapter {
+        @Override
+        public int getCount() {
+            return entries.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return entries.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            LinearLayout row;
+            RowHolder holder;
+
+            if (convertView == null) {
+                row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setPadding(dp(16), dp(14), dp(16), dp(14));
+                row.setBackground(roundBackground(COLOR_CARD, 14));
+                row.setElevation(dp(1));
+
+                holder = new RowHolder();
+                holder.site = label("", 16, COLOR_TEXT, true);
+                holder.user = label("", 13, COLOR_MUTED, false);
+
+                row.addView(holder.site);
+                row.addView(holder.user, paramsTop(3));
+                row.setTag(holder);
+            } else {
+                row = (LinearLayout) convertView;
+                holder = (RowHolder) row.getTag();
+            }
+
+            Entry entry = entries.get(position);
+            holder.site.setText(entry.site);
+            holder.user.setText(entry.username.isEmpty() ? "no username" : entry.username);
+            return row;
+        }
     }
 
     /* ---------- vault file ---------- */
@@ -445,11 +554,11 @@ public class MainActivity extends Activity {
         int count = in.readInt();
 
         for (int i = 0; i < count; i++) {
-            Entry e = new Entry();
-            e.site = in.readUTF();
-            e.username = in.readUTF();
-            e.password = in.readUTF();
-            loaded.add(e);
+            Entry entry = new Entry();
+            entry.site = in.readUTF();
+            entry.username = in.readUTF();
+            entry.password = in.readUTF();
+            loaded.add(entry);
         }
 
         entries.clear();
