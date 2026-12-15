@@ -321,7 +321,8 @@ public class MainActivity extends Activity {
         fab.setAllCaps(false);
         fab.setTextSize(26);
         fab.setTextColor(0xFFFFFFFF);
-        fab.setPadding(0, 0, 0, dp(2));
+        fab.setGravity(Gravity.CENTER);
+        fab.setPadding(0, 0, 0, 0);
         fab.setMinHeight(0);
         fab.setMinimumHeight(0);
         fab.setMinWidth(0);
