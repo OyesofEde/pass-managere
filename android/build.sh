@@ -4,7 +4,16 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-SDK="${ANDROID_SDK:-$(cygpath -u "$LOCALAPPDATA")/Android/Sdk}"
+if [ -n "${ANDROID_SDK:-}" ]; then
+    SDK="$ANDROID_SDK"
+elif [ -n "${ANDROID_HOME:-}" ]; then
+    SDK="$ANDROID_HOME"
+elif command -v cygpath >/dev/null 2>&1 && [ -n "${LOCALAPPDATA:-}" ]; then
+    SDK="$(cygpath -u "$LOCALAPPDATA")/Android/Sdk"
+else
+    SDK="$HOME/Android/Sdk"
+fi
+
 BT="$(ls -d "$SDK"/build-tools/*/ | sort -V | tail -1)"
 BT="${BT%/}"
 PLATFORM="$(ls -d "$SDK"/platforms/*/ | sort -V | tail -1)"
@@ -12,15 +21,40 @@ PLATFORM="${PLATFORM%/}"
 ANDROID_JAR="$PLATFORM/android.jar"
 
 if [ -n "${JAVA_HOME:-}" ]; then
-    JAVA_DIR="$(cygpath -u "$JAVA_HOME")"
-else
+    if command -v cygpath >/dev/null 2>&1; then
+        JAVA_DIR="$(cygpath -u "$JAVA_HOME")"
+    else
+        JAVA_DIR="$JAVA_HOME"
+    fi
+    JAVAC="$JAVA_DIR/bin/javac"
+    JAR="$JAVA_DIR/bin/jar"
+    KEYTOOL="$JAVA_DIR/bin/keytool"
+elif [ -d "/c/Program Files/Java" ]; then
     JAVA_DIR="$(ls -d /c/Program\ Files/Java/jdk-*/ | sort -V | tail -1)"
     JAVA_DIR="${JAVA_DIR%/}"
+    JAVAC="$JAVA_DIR/bin/javac"
+    JAR="$JAVA_DIR/bin/jar"
+    KEYTOOL="$JAVA_DIR/bin/keytool"
+else
+    JAVAC=javac
+    JAR=jar
+    KEYTOOL=keytool
 fi
 
-JAVAC="$JAVA_DIR/bin/javac"
-JAR="$JAVA_DIR/bin/jar"
-KEYTOOL="$JAVA_DIR/bin/keytool"
+tool() {
+    for name in "$1" "$1.exe" "$1.bat"; do
+        if [ -f "$BT/$name" ]; then
+            echo "$BT/$name"
+            return
+        fi
+    done
+    echo "$1"
+}
+
+D8="$(tool d8)"
+AAPT2="$(tool aapt2)"
+ZIPALIGN="$(tool zipalign)"
+APKSIGNER="$(tool apksigner)"
 
 BUILD="build"
 rm -rf "$BUILD"
@@ -34,16 +68,16 @@ echo "== Packaging classes.jar =="
 (cd "$BUILD/classes" && "$JAR" cf ../classes.jar .)
 
 echo "== Dexing =="
-"$BT/d8.bat" --lib "$(cygpath -w "$ANDROID_JAR")" --min-api 26 \
-    --output "$BUILD/dex" "$(cygpath -w "$BUILD/classes.jar")"
+"$D8" --lib "$ANDROID_JAR" --min-api 26 \
+    --output "$BUILD/dex" "$BUILD/classes.jar"
 
 echo "== Building APK =="
-"$BT/aapt2.exe" link --manifest AndroidManifest.xml -I "$ANDROID_JAR" \
+"$AAPT2" link --manifest AndroidManifest.xml -I "$ANDROID_JAR" \
     -o "$BUILD/unsigned.apk"
 (cd "$BUILD/dex" && "$JAR" uf ../unsigned.apk classes.dex)
 
 echo "== Aligning =="
-"$BT/zipalign.exe" -f 4 "$BUILD/unsigned.apk" "$BUILD/aligned.apk"
+"$ZIPALIGN" -f 4 "$BUILD/unsigned.apk" "$BUILD/aligned.apk"
 
 if [ ! -f debug.keystore ]; then
     echo "== Creating debug keystore =="
@@ -53,7 +87,7 @@ if [ ! -f debug.keystore ]; then
 fi
 
 echo "== Signing =="
-"$BT/apksigner.bat" sign --ks debug.keystore --ks-pass pass:android \
+"$APKSIGNER" sign --ks debug.keystore --ks-pass pass:android \
     --key-pass pass:android --out "$BUILD/PasswordManager.apk" "$BUILD/aligned.apk"
 
 echo
