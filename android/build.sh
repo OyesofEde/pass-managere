@@ -79,16 +79,32 @@ echo "== Building APK =="
 echo "== Aligning =="
 "$ZIPALIGN" -f 4 "$BUILD/unsigned.apk" "$BUILD/aligned.apk"
 
-if [ ! -f debug.keystore ]; then
-    echo "== Creating debug keystore =="
-    "$KEYTOOL" -genkeypair -keystore debug.keystore -alias androiddebugkey \
-        -storepass android -keypass android -keyalg RSA -keysize 2048 \
-        -validity 10000 -dname "CN=Android Debug,O=Android,C=US" >/dev/null
+SIGN_KS=debug.keystore
+SIGN_ALIAS=androiddebugkey
+SIGN_PASS=android
+
+if [ -f release.keystore ]; then
+    SIGN_KS=release.keystore
+    SIGN_ALIAS=passmanager
+    SIGN_PASS=passmanager
 fi
 
-echo "== Signing =="
-"$APKSIGNER" sign --ks debug.keystore --ks-pass pass:android \
-    --key-pass pass:android --out "$BUILD/PasswordManager.apk" "$BUILD/aligned.apk"
+if [ ! -f "$SIGN_KS" ]; then
+    echo "== Creating $SIGN_KS =="
+    if [ "$SIGN_KS" = "release.keystore" ]; then
+        DNAME="CN=Password Manager,O=OyesofEde,C=NG"
+    else
+        DNAME="CN=Android Debug,O=Android,C=US"
+    fi
+    "$KEYTOOL" -genkeypair -keystore "$SIGN_KS" -alias "$SIGN_ALIAS" \
+        -storepass "$SIGN_PASS" -keypass "$SIGN_PASS" -keyalg RSA -keysize 2048 \
+        -validity 10000 -dname "$DNAME" >/dev/null
+fi
+
+echo "== Signing with $SIGN_KS =="
+"$APKSIGNER" sign --ks "$SIGN_KS" --ks-key-alias "$SIGN_ALIAS" \
+    --ks-pass pass:"$SIGN_PASS" --key-pass pass:"$SIGN_PASS" \
+    --out "$BUILD/PasswordManager.apk" "$BUILD/aligned.apk"
 
 echo
 echo "Built: android/build/PasswordManager.apk"
