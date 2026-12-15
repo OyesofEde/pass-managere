@@ -2,12 +2,16 @@ package com.oyesofede.passmanagere;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
@@ -20,6 +24,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -32,6 +37,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -45,18 +51,12 @@ import javax.crypto.spec.SecretKeySpec;
 
 public class MainActivity extends Activity {
 
-    private static final String MAGIC = "PVLT0001";
+    private static final String MAGIC_V1 = "PVLT0001";
+    private static final String MAGIC_V2 = "PVLT0002";
     private static final int SALT_LEN = 16;
     private static final int IV_LEN = 12;
+    private static final int HASH_LEN = 32;
     private static final int PBKDF2_ITERATIONS = 120000;
-
-    private static final int COLOR_BG = 0xFFF4F5F7;
-    private static final int COLOR_CARD = 0xFFFFFFFF;
-    private static final int COLOR_FIELD = 0xFFF1F3F5;
-    private static final int COLOR_TEXT = 0xFF14181F;
-    private static final int COLOR_MUTED = 0xFF6B7280;
-    private static final int COLOR_ACCENT = 0xFF0E7490;
-    private static final int COLOR_ERROR = 0xFFD64545;
 
     private static class Entry {
         String site;
@@ -73,18 +73,54 @@ public class MainActivity extends Activity {
     private byte[] salt;
     private byte[] key;
 
+    /* view password: asked before revealing a saved password */
+    private byte[] viewSalt;
+    private byte[] viewHash;
+    private boolean viewSetupPending;
+
     private final List<Entry> entries = new ArrayList<Entry>();
 
     private EntryAdapter adapter;
     private ListView listView;
 
+    private int colorBg;
+    private int colorCard;
+    private int colorField;
+    private int colorText;
+    private int colorMuted;
+    private int colorAccent;
+    private int colorError;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        getWindow().setStatusBarColor(COLOR_BG);
-        getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        boolean night = (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+
+        if (night) {
+            colorBg = 0xFF12161C;
+            colorCard = 0xFF1B222B;
+            colorField = 0xFF232C36;
+            colorText = 0xFFECEFF3;
+            colorMuted = 0xFF9AA4B2;
+            colorAccent = 0xFF2AA5BF;
+            colorError = 0xFFFF6B6B;
+        } else {
+            colorBg = 0xFFF4F5F7;
+            colorCard = 0xFFFFFFFF;
+            colorField = 0xFFF1F3F5;
+            colorText = 0xFF14181F;
+            colorMuted = 0xFF6B7280;
+            colorAccent = 0xFF0E7490;
+            colorError = 0xFFD64545;
+        }
+
+        getWindow().setStatusBarColor(colorBg);
+        if (!night) {
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        }
 
         vaultFile = new File(getFilesDir(), "vault.dat");
 
@@ -127,8 +163,10 @@ public class MainActivity extends Activity {
         edit.setHint(hint);
         edit.setSingleLine(true);
         edit.setTextSize(15);
+        edit.setTextColor(colorText);
+        edit.setHintTextColor(colorMuted);
         edit.setPadding(dp(14), dp(12), dp(14), dp(12));
-        edit.setBackground(roundBackground(COLOR_FIELD, 12));
+        edit.setBackground(roundBackground(colorField, 12));
         edit.setInputType(password
                 ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
                 : InputType.TYPE_CLASS_TEXT);
@@ -142,7 +180,7 @@ public class MainActivity extends Activity {
         button.setTextSize(16);
         button.setTypeface(medium());
         button.setTextColor(0xFFFFFFFF);
-        button.setBackground(roundBackground(COLOR_ACCENT, 12));
+        button.setBackground(roundBackground(colorAccent, 12));
         button.setMinHeight(dp(50));
         button.setMinimumHeight(dp(50));
         return button;
@@ -159,29 +197,32 @@ public class MainActivity extends Activity {
     /* ---------- unlock / create screen ---------- */
 
     private void showUnlockScreen(final boolean create) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(colorBg);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);
-        root.setBackgroundColor(COLOR_BG);
         root.setPadding(dp(24), dp(24), dp(24), dp(24));
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(roundBackground(COLOR_CARD, 20));
+        card.setBackground(roundBackground(colorCard, 20));
         card.setPadding(dp(24), dp(28), dp(24), dp(24));
         card.setElevation(dp(6));
 
-        TextView icon = label("🔐", 34, COLOR_TEXT, false);
+        TextView icon = label("🔐", 34, colorText, false);
         icon.setGravity(Gravity.CENTER);
         card.addView(icon);
 
-        TextView title = label("Pass Manager", 24, COLOR_TEXT, true);
+        TextView title = label("Pass Manager", 24, colorText, true);
         title.setGravity(Gravity.CENTER);
         card.addView(title, paramsTop(6));
 
         TextView subtitle = label(create
                 ? "Create a master password"
-                : "Enter your master password", 14, COLOR_MUTED, false);
+                : "Enter your master password", 14, colorMuted, false);
         subtitle.setGravity(Gravity.CENTER);
         card.addView(subtitle, paramsTop(4));
 
@@ -192,7 +233,16 @@ public class MainActivity extends Activity {
         if (confirm != null)
             card.addView(confirm, paramsTop(12));
 
-        final TextView error = label("", 13, COLOR_ERROR, false);
+        final EditText viewPassword = create ? field("View password", true) : null;
+        if (viewPassword != null) {
+            card.addView(viewPassword, paramsTop(12));
+            TextView hint = label(
+                    "Asked before showing a saved password. Advisable to make it different from your master password.",
+                    12, colorMuted, false);
+            card.addView(hint, paramsTop(6));
+        }
+
+        final TextView error = label("", 13, colorError, false);
         error.setVisibility(View.GONE);
         card.addView(error, paramsTop(10));
 
@@ -217,10 +267,21 @@ public class MainActivity extends Activity {
                 }
 
                 if (create) {
+                    String viewPass = viewPassword.getText().toString();
+                    if (viewPass.isEmpty()) {
+                        error.setText("Set a view password too");
+                        error.setVisibility(View.VISIBLE);
+                        return;
+                    }
+
                     try {
                         salt = new byte[SALT_LEN];
                         new SecureRandom().nextBytes(salt);
                         key = deriveKey(pass, salt);
+
+                        viewSalt = new byte[SALT_LEN];
+                        new SecureRandom().nextBytes(viewSalt);
+                        viewHash = pbkdf2(viewPass, viewSalt, HASH_LEN * 8);
 
                         entries.clear();
 
@@ -240,6 +301,8 @@ public class MainActivity extends Activity {
                     try {
                         loadVault(pass);
                         showVaultScreen();
+                        if (viewSetupPending)
+                            showViewSetupDialog();
                     } catch (GeneralSecurityException ex) {
                         error.setText("Wrong master password, try again");
                         error.setVisibility(View.VISIBLE);
@@ -252,20 +315,21 @@ public class MainActivity extends Activity {
         });
 
         root.addView(card);
-        setContentView(root);
+        scroll.addView(root);
+        setContentView(scroll);
     }
 
     /* ---------- vault screen ---------- */
 
     private void showVaultScreen() {
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(COLOR_BG);
+        root.setBackgroundColor(colorBg);
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(20), dp(20), dp(20), dp(10));
 
-        content.addView(label("Passwords", 24, COLOR_TEXT, true));
+        content.addView(label("Passwords", 24, colorText, true));
 
         listView = new ListView(this);
         listView.setDivider(null);
@@ -276,7 +340,7 @@ public class MainActivity extends Activity {
         adapter = new EntryAdapter();
         listView.setAdapter(adapter);
 
-        TextView empty = label("No entries yet.\nTap + to add one.", 15, COLOR_MUTED, false);
+        TextView empty = label("No entries yet.\nTap + to add one.", 15, colorMuted, false);
         empty.setGravity(Gravity.CENTER);
 
         FrameLayout listHolder = new FrameLayout(this);
@@ -294,12 +358,7 @@ public class MainActivity extends Activity {
         listView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                Entry entry = entries.get(position);
-                ClipboardManager clipboard =
-                        (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                clipboard.setPrimaryClip(ClipData.newPlainText("password", entry.password));
-                Toast.makeText(MainActivity.this,
-                        "Password copied for " + entry.site, Toast.LENGTH_SHORT).show();
+                showEntryDetail(position);
             }
         });
 
@@ -330,7 +389,7 @@ public class MainActivity extends Activity {
 
         GradientDrawable circle = new GradientDrawable();
         circle.setShape(GradientDrawable.OVAL);
-        circle.setColor(COLOR_ACCENT);
+        circle.setColor(colorAccent);
         fab.setBackground(circle);
         fab.setElevation(dp(8));
 
@@ -352,6 +411,171 @@ public class MainActivity extends Activity {
     private void refreshList() {
         if (adapter != null)
             adapter.notifyDataSetChanged();
+    }
+
+    /* ---------- entry detail / reveal / open ---------- */
+
+    private void showEntryDetail(final int position) {
+        final Entry entry = entries.get(position);
+
+        new AlertDialog.Builder(this)
+                .setTitle(entry.site)
+                .setMessage(entry.username.isEmpty() ? "(no username)" : entry.username)
+                .setNeutralButton("Open link", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        openLink(entry.site);
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .setPositiveButton("Show password", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        promptViewPassword(position);
+                    }
+                })
+                .show();
+    }
+
+    private void openLink(String site) {
+        String url = site.trim().replace(" ", "%20");
+        if (!url.matches("(?i)^[a-z][a-z0-9+.-]*://.*"))
+            url = "https://" + url;
+
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException ex) {
+            Toast.makeText(this, "No app can open this link", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void promptViewPassword(final int position) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+
+        final EditText input = field("View password", true);
+        box.addView(input);
+        box.addView(label("Different from your master password is advisable.",
+                12, colorMuted, false), paramsTop(6));
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("View password")
+                .setView(box)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Show", null)
+                .create();
+
+        dialog.setOnShowListener(new DialogInterface.OnShowListener() {
+            @Override
+            public void onShow(DialogInterface d) {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                        .setOnClickListener(new View.OnClickListener() {
+                            @Override
+                            public void onClick(View v) {
+                                String typed = input.getText().toString();
+
+                                if (typed.isEmpty()) {
+                                    input.setError("Required");
+                                    return;
+                                }
+                                if (!verifyViewPassword(typed)) {
+                                    input.setError("Wrong view password");
+                                    input.selectAll();
+                                    return;
+                                }
+
+                                dialog.dismiss();
+                                showPassword(entries.get(position));
+                            }
+                        });
+            }
+        });
+
+        dialog.show();
+        input.requestFocus();
+    }
+
+    private void showPassword(final Entry entry) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(16), dp(20), dp(4));
+
+        TextView passwordText = label(entry.password, 18, colorText, false);
+        passwordText.setTypeface(Typeface.MONOSPACE);
+        passwordText.setTextIsSelectable(true);
+        box.addView(passwordText);
+
+        new AlertDialog.Builder(this)
+                .setTitle(entry.site)
+                .setView(box)
+                .setNegativeButton("Close", null)
+                .setPositiveButton("Copy", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        ClipboardManager clipboard =
+                                (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        clipboard.setPrimaryClip(ClipData.newPlainText("password", entry.password));
+                        Toast.makeText(MainActivity.this,
+                                "Password copied for " + entry.site, Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .show();
+    }
+
+    private void showViewSetupDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+
+        box.addView(label(
+                "Choose a view password. It is asked before showing a saved password. "
+                        + "Advisable to make it different from your master password.",
+                13, colorMuted, false));
+        box.addView(label("", 6, colorMuted, false));
+
+        final EditText input = field("View password", true);
+        box.addView(input);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Protect viewing")
+                .setView(box)
+                .setCancelable(false)
+                .setPositiveButton("Save", null)
+                .create();
+
+        dialog.setOnShowListener(new DialogInterface.OnShowListener() {
+            @Override
+            public void onShow(DialogInterface d) {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                        .setOnClickListener(new View.OnClickListener() {
+                            @Override
+                            public void onClick(View v) {
+                                String typed = input.getText().toString();
+
+                                if (typed.isEmpty()) {
+                                    input.setError("Required");
+                                    return;
+                                }
+
+                                try {
+                                    viewSalt = new byte[SALT_LEN];
+                                    new SecureRandom().nextBytes(viewSalt);
+                                    viewHash = pbkdf2(typed, viewSalt, HASH_LEN * 8);
+                                    viewSetupPending = false;
+                                    saveVault();
+                                    dialog.dismiss();
+                                    Toast.makeText(MainActivity.this,
+                                            "View password saved", Toast.LENGTH_SHORT).show();
+                                } catch (GeneralSecurityException ex) {
+                                    input.setError("Crypto error");
+                                }
+                            }
+                        });
+            }
+        });
+
+        dialog.show();
     }
 
     private void confirmDelete(final int position) {
@@ -379,7 +603,7 @@ public class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(8), dp(20), 0);
 
-        final EditText site = field("Site", false);
+        final EditText site = field("Site or link", false);
         final EditText user = field("Username", false);
         final EditText pass = field("Password", true);
 
@@ -455,12 +679,12 @@ public class MainActivity extends Activity {
                 row = new LinearLayout(MainActivity.this);
                 row.setOrientation(LinearLayout.VERTICAL);
                 row.setPadding(dp(16), dp(14), dp(16), dp(14));
-                row.setBackground(roundBackground(COLOR_CARD, 14));
+                row.setBackground(roundBackground(colorCard, 14));
                 row.setElevation(dp(1));
 
                 holder = new RowHolder();
-                holder.site = label("", 16, COLOR_TEXT, true);
-                holder.user = label("", 13, COLOR_MUTED, false);
+                holder.site = label("", 16, colorText, true);
+                holder.user = label("", 13, colorMuted, false);
 
                 row.addView(holder.site);
                 row.addView(holder.user, paramsTop(3));
@@ -477,14 +701,33 @@ public class MainActivity extends Activity {
         }
     }
 
-    /* ---------- vault file ---------- */
+    /* ---------- crypto ---------- */
 
-    private byte[] deriveKey(String password, byte[] salt) throws GeneralSecurityException {
+    private byte[] pbkdf2(String password, byte[] salt, int bits)
+            throws GeneralSecurityException {
         PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt,
-                PBKDF2_ITERATIONS, 256);
+                PBKDF2_ITERATIONS, bits);
         SecretKeyFactory factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
         return factory.generateSecret(spec).getEncoded();
     }
+
+    private byte[] deriveKey(String password, byte[] salt)
+            throws GeneralSecurityException {
+        return pbkdf2(password, salt, 256);
+    }
+
+    private boolean verifyViewPassword(String password) {
+        if (viewSalt == null || viewHash == null)
+            return true;
+
+        try {
+            return MessageDigest.isEqual(viewHash, pbkdf2(password, viewSalt, HASH_LEN * 8));
+        } catch (GeneralSecurityException ex) {
+            return false;
+        }
+    }
+
+    /* ---------- vault file ---------- */
 
     private boolean saveVault() {
         if (key == null || salt == null)
@@ -500,6 +743,12 @@ public class MainActivity extends Activity {
                 data.writeUTF(e.username);
                 data.writeUTF(e.password);
             }
+
+            boolean withView = viewSalt != null && viewHash != null;
+            if (withView) {
+                data.write(viewSalt);
+                data.write(viewHash);
+            }
             data.flush();
 
             byte[] iv = new byte[IV_LEN];
@@ -511,7 +760,7 @@ public class MainActivity extends Activity {
             byte[] ciphertext = cipher.doFinal(buffer.toByteArray());
 
             out = new FileOutputStream(vaultFile);
-            out.write(MAGIC.getBytes("US-ASCII"));
+            out.write((withView ? MAGIC_V2 : MAGIC_V1).getBytes("US-ASCII"));
             out.write(salt);
             out.write(iv);
             out.write(ciphertext);
@@ -531,15 +780,18 @@ public class MainActivity extends Activity {
     private void loadVault(String password)
             throws GeneralSecurityException, IOException {
         byte[] data = readAll(vaultFile);
-        int headerLength = MAGIC.length() + SALT_LEN + IV_LEN;
+        int headerLength = MAGIC_V2.length() + SALT_LEN + IV_LEN;
 
-        if (data.length <= headerLength
-                || !MAGIC.equals(new String(data, 0, MAGIC.length(), "US-ASCII")))
+        String magic = new String(data, 0, MAGIC_V2.length(), "US-ASCII");
+        boolean isV2 = MAGIC_V2.equals(magic);
+        boolean isV1 = MAGIC_V1.equals(magic);
+
+        if (!isV1 && !isV2 || data.length <= headerLength)
             throw new IOException("not a vault file");
 
-        byte[] fileSalt = Arrays.copyOfRange(data, MAGIC.length(),
-                MAGIC.length() + SALT_LEN);
-        byte[] iv = Arrays.copyOfRange(data, MAGIC.length() + SALT_LEN,
+        byte[] fileSalt = Arrays.copyOfRange(data, MAGIC_V2.length(),
+                MAGIC_V2.length() + SALT_LEN);
+        byte[] iv = Arrays.copyOfRange(data, MAGIC_V2.length() + SALT_LEN,
                 headerLength);
         byte[] ciphertext = Arrays.copyOfRange(data, headerLength, data.length);
 
@@ -560,6 +812,21 @@ public class MainActivity extends Activity {
             entry.username = in.readUTF();
             entry.password = in.readUTF();
             loaded.add(entry);
+        }
+
+        // v1 vaults carry no view-password fields; ask for one after unlocking
+        if (isV2) {
+            byte[] fileViewSalt = new byte[SALT_LEN];
+            byte[] fileViewHash = new byte[HASH_LEN];
+            in.readFully(fileViewSalt);
+            in.readFully(fileViewHash);
+            viewSalt = fileViewSalt;
+            viewHash = fileViewHash;
+            viewSetupPending = false;
+        } else {
+            viewSalt = null;
+            viewHash = null;
+            viewSetupPending = true;
         }
 
         entries.clear();

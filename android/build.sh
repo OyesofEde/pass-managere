@@ -71,9 +71,12 @@ echo "== Dexing =="
 "$D8" --lib "$ANDROID_JAR" --min-api 26 \
     --output "$BUILD/dex" "$BUILD/classes.jar"
 
+echo "== Compiling resources =="
+"$AAPT2" compile --dir res -o "$BUILD/res.zip"
+
 echo "== Building APK =="
 "$AAPT2" link --manifest AndroidManifest.xml -I "$ANDROID_JAR" \
-    -o "$BUILD/unsigned.apk"
+    --auto-add-overlay -R "$BUILD/res.zip" -o "$BUILD/unsigned.apk"
 (cd "$BUILD/dex" && "$JAR" uf ../unsigned.apk classes.dex)
 
 echo "== Aligning =="
