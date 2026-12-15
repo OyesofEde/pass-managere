@@ -1,5 +1,6 @@
 build/classes/
 build/classes.jar
 build/dex/
+build/res.zip
 build/unsigned.apk
 build/aligned.apk
